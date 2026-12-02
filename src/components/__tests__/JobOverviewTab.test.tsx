@@ -76,17 +76,18 @@ describe('Job Intelligence Engine & JobOverviewTab', () => {
       />
     );
 
-    // AI Mission check
-    expect(screen.getByText('AI Role Mission & Purpose')).toBeInTheDocument();
-    expect(screen.getByText(/Recruiter Brief/i)).toBeInTheDocument();
-
-    // Competency Matrix check
-    expect(screen.getByText(/Candidate Competency Matrix/i)).toBeInTheDocument();
-    expect(screen.getByText(/Must-Have Requirements/i)).toBeInTheDocument();
-    expect(screen.getByText(/Advantageous \/ Bonus Skills/i)).toBeInTheDocument();
-
-    // Core Deliverables check
-    expect(screen.getByText(/Core Deliverables & Focus Pillars/i)).toBeInTheDocument();
+    expect(screen.getByText('JD at a glance')).toBeInTheDocument();
+    expect(screen.getByText(sampleJob.summary)).toBeInTheDocument();
+    expect(screen.getByText('Must-have skills')).toBeInTheDocument();
+    expect(screen.getByText('Nice to have')).toBeInTheDocument();
+    expect(screen.getByText('Key responsibilities')).toBeInTheDocument();
+    expect(screen.queryByText('AI summary')).not.toBeInTheDocument();
+    expect(screen.queryByText('Target notice period')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Competency Matrix|Focus Pillars|Ideal Candidate Archetype/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Find AI Matches' }));
+    expect(onRefreshMatches).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Change' }));
+    expect(onConfigureHiringModel).toHaveBeenCalledOnce();
 
     // Clean publication status: "Internal Job Opening" without "Draft"
     expect(screen.getByText('Internal Job Opening')).toBeInTheDocument();
@@ -102,6 +103,42 @@ describe('Job Intelligence Engine & JobOverviewTab', () => {
     // After collapsing, clicking again expands
     fireEvent.click(accordionBtn);
     expect(screen.getByText(/Q1/i)).toBeInTheDocument();
+  });
+
+  it('omits missing optional data and never invents title-based requirements', () => {
+    render(<JobOverviewTab job={{ ...sampleJob, title: 'Senior React Developer', summary: '',
+      experienceRange: '', qualifications: [], requiredSkills: [], preferredSkills: [], responsibilities: [] }}
+      applications={[]} applicants={[]} pipelineApps={[]} activeMatches={[]} canRunMatching={false}
+      isRefreshing={false} onRefreshMatches={vi.fn()} onConfigureHiringModel={vi.fn()} />);
+    for (const label of ['Experience', 'Education', 'Target notice period', 'Must-have skills', 'Nice to have', 'Key responsibilities', 'AI summary', 'View original JD']) {
+      expect(screen.queryByText(label)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByText('30 to 60 Days')).not.toBeInTheDocument();
+  });
+
+  it('shows only explicit provenance, original document and notice preference', () => {
+    const props = { applications: [], applicants: [], pipelineApps: [], activeMatches: [],
+      canRunMatching: false, isRefreshing: false, onRefreshMatches: vi.fn(), onConfigureHiringModel: vi.fn() };
+    const job: Job = { ...sampleJob, summarySource: 'ai', targetNoticePeriod: '30 days preferred',
+      qualifications: ['Degree preferred; equivalent experience accepted'],
+      responsibilities: ['First duty', 'Second duty', 'Third duty', 'Fourth duty'],
+      sourceMetadata: { originalFilename: 'role.pdf', originalFileUrl: '/uploads/role.pdf',
+        mimeType: 'application/pdf', size: 100, uploadedBy: 'u1', uploadedAt: '2026-11-29',
+        extractionStatus: 'Success', parserVersion: '1' } };
+    const { rerender } = render(<JobOverviewTab {...props} job={job} />);
+    expect(screen.getByText('AI summary')).toBeInTheDocument();
+    expect(screen.getByText('30 days preferred')).toBeInTheDocument();
+    expect(screen.getByText('Degree preferred; equivalent experience accepted')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View original JD' })).toHaveAttribute('href', '/uploads/role.pdf');
+    expect(screen.queryByText('Fourth duty')).not.toBeInTheDocument();
+    const questions = getJobIntelligence(job).screeningQuestions;
+    questions.forEach(question => expect(screen.getByText(question)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Recruiter Screening Prompts/ }));
+    questions.forEach(question => expect(screen.queryByText(question)).not.toBeInTheDocument());
+    rerender(<JobOverviewTab {...props} job={{ ...job, summarySource: undefined,
+      sourceMetadata: { ...job.sourceMetadata!, originalFileUrl: undefined } }} />);
+    expect(screen.queryByText('AI summary')).not.toBeInTheDocument();
+    expect(screen.queryByText('View original JD')).not.toBeInTheDocument();
   });
 
   it('guarantees applicationDeadline is never after targetJoiningDate', () => {

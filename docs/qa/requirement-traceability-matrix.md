@@ -140,3 +140,19 @@ Follow-up scope: BETA-FB-002 restores the right drawer and conversational prompt
 BETA-FB-004/005 admin-ID follow-up: service.ts allocates and migrates persisted readable IDs; FeedbackAdmin.tsx displays them only in list/detail. FeedbackPanel remains unchanged. Verified: TypeScript and all 62 tests across 11 files pass; tests cover stable IDs, legacy migration, sequence continuation and absence from user confirmation.
 
 2026-11-22 BETA-FB-003/004/005/006: admin action timeline and screenshot/empty states in FeedbackAdmin; search and type/status/category filters; category migration and persistent setCategory in service/model. Verified: TypeScript, production build and 64 tests / 11 files pass; browser visual verification remains outstanding.
+
+
+## JOB-009 — Compact Job Overview (2026-11-29)
+
+User-selected scope: Job Overview only. Header retains job identity and logistics;
+JD at a glance uses saved summary, experience, qualifications, skills and up to
+three responsibilities. Missing optional facts are omitted; preferences retain
+their wording. Title-derived archetypes, matrix, pillars and notice card removed.
+Screening questions, accordion, matching and hiring-model callbacks preserved.
+Optional targetNoticePeriod, summarySource and sourceMetadata.originalFileUrl
+support explicitly supplied overview facts without changing upload/parser flows.
+Existing uploads retain metadata only, so original-JD links are hidden unless a
+retrievable URL exists. AI labels require explicit summary provenance.
+Verification: TypeScript, five overview tests, production build and diff check
+pass. Local Vite serves the updated component. Browser visual review blocked by
+missing computer-use permissions; no production deployment performed.

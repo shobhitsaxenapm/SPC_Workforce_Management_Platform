@@ -560,3 +560,18 @@ BETA-FB-004/005; TEST-BETA-FB-01/02. PASS: sequential FB-00001 IDs, persisted mi
 ## Admin ticket detail and filters ? 2026-11-22
 
 BETA-FB-003/004/005/006, TEST-BETA-FB-01/02/03: PASS for captured actions with outcomes, sanitized routes with no tokens/typed values, screenshot display and absent-image state, combined ID search/type/status/category filtering, clear/no-results behavior, persisted category changes, legacy Unclassified default and retained state after failed writes. Full suite: 64 tests / 11 files. TypeScript and production build PASS (existing chunk-size warning). Real-browser visual/native focus verification remains outstanding; responsive filter grid and wrapping timeline reviewed in code only.
+
+
+## TEST-JOB-01 / JOB-009 — Compact overview (2026-11-29)
+
+Automated component evidence: all five JobOverviewTab tests pass. Covers saved
+facts, omitted optional fields, unchanged preference wording, conditional AI
+label and original-JD link, maximum three responsibilities, preserved screening
+questions and collapse/expand, matching/configuration callbacks, and existing
+deadline display behavior. TypeScript and production build pass (existing
+large-bundle warning remains). Local server returns the updated overview module.
+Upload, parser, matching engine and persistence code are unchanged.
+Manual visual/responsive verification: pending; Chrome computer-use permissions
+were unavailable. Existing uploads have no persisted original file URL or summary
+provenance, and no notice-period field populated by the parser; these optional
+items are therefore omitted for existing records instead of inferred.
