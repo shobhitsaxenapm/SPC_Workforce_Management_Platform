@@ -23,6 +23,7 @@ import DidNotJoinModal from './DidNotJoinModal';
 import PlacementBillingDrawer from './PlacementBillingDrawer';
 import InterviewHistoryDrawer from './InterviewHistoryDrawer';
 import JobOverviewTab from './JobOverviewTab';
+import JobActivityTab from './JobActivityTab';
 
 export default function JobDetail() {
   const { id } = useParams();
@@ -44,6 +45,7 @@ export default function JobDetail() {
     setQuickViewCandidateId, 
     createClientReviewBatch, 
     clientReviewBatches,
+    jobActivities = [],
     placements 
   } = useApp();
   const job = jobs.find(j => j.id === id);
@@ -1253,9 +1255,12 @@ export default function JobDetail() {
       )}
 
       {activeTab === 'Activity' && (
-        <div className="bg-white rounded-xl border border-gray-200 p-12 text-center text-gray-500">
-          Activity log coming soon.
-        </div>
+        <JobActivityTab
+          jobId={job.id}
+          activities={jobActivities}
+          candidates={candidates}
+          onSelectCandidate={(candidateId) => setQuickViewCandidateId(candidateId)}
+        />
       )}
 
       <CandidateMatchProfileDrawer 

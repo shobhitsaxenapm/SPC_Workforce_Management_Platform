@@ -221,6 +221,7 @@ export interface ExtractedProjectData {
 }
 
 export interface JobSourceMetadata {
+  originalFileUrl?: string; // Only when the uploaded original is retrievable.
   originalFilename: string;
   mimeType: string;
   size: number;
@@ -266,6 +267,8 @@ export interface Job {
   requiredSkills: string[];
   preferredSkills: string[];
   summary: string;
+  summarySource?: 'ai' | 'manual';
+  targetNoticePeriod?: string;
   responsibilities: string[];
   qualifications: string[];
   targetJoiningDate: string;
@@ -694,4 +697,30 @@ export interface User {
   role: 'ADMIN' | 'MANAGER' | 'RECRUITER';
   email: string;
   avatarUrl?: string;
+}
+
+export type JobActivityCategory =
+  | 'Pipeline'
+  | 'Screening'
+  | 'Interviews'
+  | 'Client Review'
+  | 'Offers & Joining'
+  | 'Job & System';
+
+export interface JobActivityEntry {
+  id: string;
+  jobId: string;
+  timestamp: string;
+  category: JobActivityCategory;
+  eventType: string;
+  title: string;
+  summary?: string;
+  fromValue?: string;
+  toValue?: string;
+  candidateId?: string;
+  candidateName?: string;
+  actorId?: string;
+  actorName: string;
+  actorRole?: string;
+  isSystem?: boolean;
 }

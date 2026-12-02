@@ -1,6 +1,9 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { User, Job, Candidate, Application, Project, Client, ApplicationStage, ApplicationSubstate, Priority, ProjectStatus, JobStatus, JobMatch, Interview, InterviewStatus, InterviewerInvitation, RecruiterInterviewOutcome, DerivedFeedbackStatus, Offer, OfferStatus, OfferActivity, Onboarding, OnboardingStatus, JobMatchRun, InformationRequest, RequestResponse, ClientReviewBatch, CandidateJobSource, HiringModel, Placement, PlacementBillingStatus, PlacementStatus, PlacementBillingHistoryItem } from '../types';
+import { User, Job, Candidate, Application, Project, Client, ApplicationStage, ApplicationSubstate, Priority, ProjectStatus, JobStatus, JobMatch, Interview, InterviewStatus, InterviewerInvitation, RecruiterInterviewOutcome, DerivedFeedbackStatus, Offer, OfferStatus, OfferActivity, Onboarding, OnboardingStatus, JobMatchRun, InformationRequest, RequestResponse, ClientReviewBatch, CandidateJobSource, HiringModel, Placement, PlacementBillingStatus, PlacementStatus, PlacementBillingHistoryItem, JobActivityEntry, JobActivityCategory } from '../types';
 import { mockUsers, mockJobs, mockCandidates, mockApplications, mockProjects, mockClients, mockInterviews, mockOffers, mockOnboardings, mockPlacements } from '../data/mockData';
+import { mockJobActivities } from '../data/mockJobActivities';
+import { formatActorRole } from '../lib/jobActivityUtils';
+import { formatDateTime } from '../lib/utils';
 import { mockWarehouseCandidates, mockWarehouseMatches, getMockWarehouseMatchRun } from '../data/mockCandidateMatches';
 import { calculateMatch } from '../lib/matchingEngine';
 import { normalizeJob, normalizeApplication, normalizeOffer } from '../lib/statusNormalization';
@@ -23,6 +26,8 @@ interface AppContextType {
   matchRuns: JobMatchRun[];
   informationRequests: InformationRequest[];
   clientReviewBatches: ClientReviewBatch[];
+  jobActivities: JobActivityEntry[];
+  logJobActivity: (entry: Omit<JobActivityEntry, 'id' | 'timestamp' | 'actorId' | 'actorName' | 'actorRole'> & { actorName?: string; actorRole?: string }) => void;
   quickViewProjectId: string | null;
   setQuickViewProjectId: (id: string | null) => void;
   quickViewClientId: string | null;
@@ -470,6 +475,40 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     return safeParse<ClientReviewBatch[]>('spc_client_review_batches', []);
   });
 
+  const [jobActivities, setJobActivities] = useState<JobActivityEntry[]>(() => {
+    if (localStorage.getItem('spc_job_activities') === null) {
+      localStorage.setItem('spc_job_activities', JSON.stringify(mockJobActivities));
+      return mockJobActivities;
+    }
+    return safeParse<JobActivityEntry[]>('spc_job_activities', mockJobActivities);
+  });
+
+  const logJobActivity = (
+    entry: Omit<JobActivityEntry, 'id' | 'timestamp' | 'actorId' | 'actorName' | 'actorRole'> & {
+      actorName?: string;
+      actorRole?: string;
+    }
+  ) => {
+    const resolvedCandidateName =
+      entry.candidateName ||
+      (entry.candidateId ? candidates.find(c => c.id === entry.candidateId)?.fullName : undefined);
+
+    const newEntry: JobActivityEntry = {
+      ...entry,
+      candidateName: resolvedCandidateName,
+      id: `jact_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+      timestamp: new Date().toISOString(),
+      actorId: currentUser?.id,
+      actorName: entry.actorName || currentUser?.name || 'System',
+      actorRole: entry.actorRole || (currentUser ? formatActorRole(currentUser.role) : 'System'),
+    };
+    setJobActivities(prev => {
+      const updated = [newEntry, ...prev];
+      localStorage.setItem('spc_job_activities', JSON.stringify(updated));
+      return updated;
+    });
+  };
+
   // Cross-tab synchronization
   useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
@@ -885,10 +924,19 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
 
     persistMatchRuns([newRun, ...matchRuns]);
+
+    logJobActivity({
+      jobId: newJob.id,
+      category: 'Job & System',
+      eventType: 'job_created',
+      title: 'Job created',
+      summary: `${newJob.title} · ${newJob.openings} ${newJob.openings === 1 ? 'opening' : 'openings'}${newJob.location ? ` · ${newJob.location}` : ''}`,
+    });
   };
 
 
   const updateJob = (jobId: string, updates: Partial<Job>) => {
+    const prevJob = jobs.find(j => j.id === jobId);
     const updatedJobs = jobs.map(j => {
       if (j.id === jobId) {
         return normalizeJob({ ...j, ...updates });
@@ -896,6 +944,29 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return j;
     });
     persistJobs(updatedJobs);
+    if (prevJob) {
+      if (updates.status && updates.status !== prevJob.status) {
+        logJobActivity({
+          jobId,
+          category: 'Job & System',
+          eventType: 'job_status_changed',
+          title: 'Job status changed',
+          fromValue: prevJob.status,
+          toValue: updates.status,
+        });
+      } else {
+        const changedKeys = Object.keys(updates).filter(k => k !== 'filled' && (updates as any)[k] !== (prevJob as any)[k]);
+        if (changedKeys.length > 0) {
+          logJobActivity({
+            jobId,
+            category: 'Job & System',
+            eventType: 'job_updated',
+            title: 'Job details updated',
+            summary: `Updated ${changedKeys.slice(0, 4).join(', ')}`,
+          });
+        }
+      }
+    }
   };
 
   const updateJobHiringModel = (jobId: string, hiringModel: HiringModel, isAdminOverride?: boolean) => {
@@ -939,6 +1010,17 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     });
 
     persistJobs(updatedJobs);
+    if (prevModel !== hiringModel) {
+      logJobActivity({
+        jobId,
+        category: 'Job & System',
+        eventType: 'hiring_model_updated',
+        title: 'Hiring model updated',
+        fromValue: prevModel,
+        toValue: hiringModel,
+        summary: isLocked ? 'Updated via administrator override' : undefined,
+      });
+    }
     return { success: true };
   };
 
@@ -1001,6 +1083,15 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return a;
     });
     persistApplications(updatedApps);
+
+    logJobActivity({
+      jobId: app.jobId,
+      category: 'Offers & Joining',
+      eventType: 'joining_tracking_started',
+      title: 'Joining tracking started',
+      candidateId: app.candidateId,
+      summary: `Expected joining: ${expectedJoiningDate}${notes ? ` · ${notes}` : ''}`,
+    });
 
     return { success: true, placementId };
   };
@@ -1089,10 +1180,22 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       persistJobs(updatedJobs);
     }
 
+    logJobActivity({
+      jobId: app.jobId,
+      category: 'Offers & Joining',
+      eventType: 'candidate_joined',
+      title: 'Candidate joined',
+      fromValue: 'Selected',
+      toValue: 'Hired',
+      candidateId: app.candidateId,
+      summary: `Actual joining: ${actualJoiningDate}${notes ? ` · ${notes}` : ''}`,
+    });
+
     return { success: true };
   };
 
   const recordDidNotJoin = (applicationId: string, reason: string) => {
+    const app = applications.find(a => a.id === applicationId);
     const now = new Date().toISOString();
     const existingPlacement = placements.find(p => p.applicationId === applicationId);
     if (existingPlacement) {
@@ -1122,6 +1225,17 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return a;
     });
     persistApplications(updatedApps);
+
+    if (app) {
+      logJobActivity({
+        jobId: app.jobId,
+        category: 'Offers & Joining',
+        eventType: 'did_not_join',
+        title: 'Marked Did Not Join',
+        candidateId: app.candidateId,
+        summary: reason || 'Candidate did not join',
+      });
+    }
 
     return { success: true };
   };
@@ -1240,10 +1354,20 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
 
     persistApplications([newApplication, ...applications]);
+    logJobActivity({
+      jobId,
+      category: 'Pipeline',
+      eventType: 'candidate_associated',
+      title: 'Candidate applied',
+      candidateId: finalCandidate.id,
+      candidateName: finalCandidate.fullName,
+      summary: `Entered Applicants (${newApplication.currentStage}) · via ${canonicalSource}`,
+    });
     return { success: true };
   };
 
   const updateApplicationStage = (appId: string, stage: ApplicationStage, substate?: ApplicationSubstate, rejectionReason?: string) => {
+    const prevApp = applications.find(a => a.id === appId);
     setApplications(prev => {
       const updated = prev.map(a => {
         if (a.id === appId) {
@@ -1257,9 +1381,22 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       localStorage.setItem('spc_applications', JSON.stringify(updated));
       return updated;
     });
+    if (prevApp && prevApp.currentStage !== stage) {
+      logJobActivity({
+        jobId: prevApp.jobId,
+        category: 'Pipeline',
+        eventType: 'stage_changed',
+        title: 'Moved stage',
+        fromValue: prevApp.currentStage,
+        toValue: stage,
+        candidateId: prevApp.candidateId,
+        summary: rejectionReason || substate || undefined,
+      });
+    }
   };
 
   const updateApplicationScreening = (appId: string, screeningData: any) => {
+    const prevApp = applications.find(a => a.id === appId);
     setApplications(prev => {
       const updated = prev.map(a => {
         if (a.id === appId) {
@@ -1270,6 +1407,23 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       localStorage.setItem('spc_applications', JSON.stringify(updated));
       return updated;
     });
+    if (prevApp && screeningData?.status !== 'Awaiting Candidate Information') {
+      const statusLabel =
+        screeningData?.decision ||
+        (screeningData?.passed === true
+          ? 'Checklist passed'
+          : screeningData?.passed === false
+            ? 'Checklist needs attention'
+            : screeningData?.status || 'Checklist updated');
+      logJobActivity({
+        jobId: prevApp.jobId,
+        category: 'Screening',
+        eventType: 'screening_saved',
+        title: 'Screening saved',
+        candidateId: prevApp.candidateId,
+        summary: typeof statusLabel === 'string' ? statusLabel : 'Screening updated',
+      });
+    }
   };
 
   const createClientReviewBatch = (batchData: Omit<ClientReviewBatch, 'id' | 'token' | 'createdAt' | 'status' | 'candidateStatuses'>) => {
@@ -1303,10 +1457,25 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return updated;
     });
 
+    batchData.applicationIds.forEach(appId => {
+      const app = applications.find(a => a.id === appId);
+      if (app) {
+        logJobActivity({
+          jobId: batchData.jobId,
+          category: 'Client Review',
+          eventType: 'client_review_batch_prepared',
+          title: 'Sent for client review',
+          candidateId: app.candidateId,
+          summary: 'Client review batch prepared · Delivery: Manual',
+        });
+      }
+    });
+
     return newBatch.token;
   };
 
   const submitClientReviewFeedback = (batchId: string, feedback: Record<string, { status: string; comment?: string }>) => {
+    const targetBatch = clientReviewBatches.find(b => b.id === batchId);
     setClientReviewBatches(prev => {
       const updated = prev.map(b => {
         if (b.id === batchId) {
@@ -1349,6 +1518,22 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       localStorage.setItem('spc_applications', JSON.stringify(updated));
       return updated;
     });
+
+    Object.entries(feedback).forEach(([appId, fb]) => {
+      const app = applications.find(a => a.id === appId);
+      if (app) {
+        logJobActivity({
+          jobId: targetBatch?.jobId || app.jobId,
+          category: 'Client Review',
+          eventType: 'client_review_feedback',
+          title: 'Client review feedback recorded',
+          candidateId: app.candidateId,
+          summary: `${fb.status}${fb.comment ? ` · ${fb.comment}` : ''}`,
+          actorName: 'Client Reviewer',
+          actorRole: 'Client',
+        });
+      }
+    });
   };
 
   const markClientReviewBatchViewed = (batchId: string) => {
@@ -1372,6 +1557,16 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       responses: []
     };
     persistInformationRequests([newReq, ...informationRequests]);
+    if (reqData.jobId) {
+      logJobActivity({
+        jobId: reqData.jobId,
+        category: 'Screening',
+        eventType: 'candidate_info_requested',
+        title: 'Candidate information requested',
+        candidateId: reqData.candidateId,
+        summary: `Via ${reqData.communicationMethod} · ${reqData.questions.length} ${reqData.questions.length === 1 ? 'question' : 'questions'}`,
+      });
+    }
   };
 
   const recordInformationResponse = (projectId: string, response: Omit<RequestResponse, 'id' | 'requestId'>) => {
@@ -1527,6 +1722,17 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return i;
     });
     persistInterviews(updated);
+    const iv = interviews.find(i => i.id === interviewId);
+    if (iv) {
+      logJobActivity({
+        jobId: iv.jobId,
+        category: 'Interviews',
+        eventType: 'interview_feedback_recorded',
+        title: 'Interview feedback recorded',
+        candidateId: iv.candidateId,
+        summary: `Round ${iv.roundNumber}${feedbackData.recommendation ? ` · ${feedbackData.recommendation}` : ''}`,
+      });
+    }
     // Feedback submission NEVER automatically changes pipeline stage
   };
 
@@ -1632,6 +1838,15 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     }
 
+    logJobActivity({
+      jobId: interview.jobId,
+      category: 'Interviews',
+      eventType: 'interview_outcome_confirmed',
+      title: 'Interview outcome confirmed',
+      candidateId: interview.candidateId,
+      summary: `Round ${interview.roundNumber} · ${outcome}${notes ? ` · ${notes}` : ''}`,
+    });
+
     return { success: true };
   };
 
@@ -1721,10 +1936,20 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       updateApplicationStage(newInterview.applicationId, 'Interviewing', substate);
     }
 
+    logJobActivity({
+      jobId: newInterview.jobId,
+      category: 'Interviews',
+      eventType: 'interview_scheduled',
+      title: 'Interview scheduled',
+      candidateId: newInterview.candidateId,
+      summary: `Round ${newInterview.roundNumber}${newInterview.roundName ? ` (${newInterview.roundName})` : ''} · ${formatDateTime(newInterview.scheduledAt)}`,
+    });
+
     return { success: true };
   };
 
   const rescheduleInterview = (interviewId: string, updatedSchedule: Partial<Interview>) => {
+    const existingIv = interviews.find(i => i.id === interviewId);
     const updated = interviews.map(i => {
       if (i.id === interviewId) {
         const scheduledAt = updatedSchedule.scheduledAt || i.scheduledAt;
@@ -1744,6 +1969,17 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return i;
     });
     persistInterviews(updated);
+    if (existingIv) {
+      const newAt = updatedSchedule.scheduledAt || existingIv.scheduledAt;
+      logJobActivity({
+        jobId: existingIv.jobId,
+        category: 'Interviews',
+        eventType: 'interview_rescheduled',
+        title: 'Interview rescheduled',
+        candidateId: existingIv.candidateId,
+        summary: `Round ${existingIv.roundNumber} · ${formatDateTime(existingIv.scheduledAt)} → ${formatDateTime(newAt)}`,
+      });
+    }
   };
 
   const updateInterviewStatus = (interviewId: string, status: InterviewStatus) => {
@@ -1752,6 +1988,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   };
 
   const markInterviewNoShow = (interviewId: string, who: 'Candidate' | 'Interviewer' | 'Both', note?: string) => {
+    const existingIv = interviews.find(i => i.id === interviewId);
     const updated = interviews.map(i => i.id === interviewId ? {
       ...i,
       status: 'No Show' as InterviewStatus,
@@ -1759,9 +1996,20 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       noShowNote: note
     } : i);
     persistInterviews(updated);
+    if (existingIv) {
+      logJobActivity({
+        jobId: existingIv.jobId,
+        category: 'Interviews',
+        eventType: 'interview_no_show',
+        title: 'Interview marked no-show',
+        candidateId: existingIv.candidateId,
+        summary: `Round ${existingIv.roundNumber} · ${who} no-show${note ? ` · ${note}` : ''}`,
+      });
+    }
   };
 
   const cancelInterview = (interviewId: string, reason: string) => {
+    const existingIv = interviews.find(i => i.id === interviewId);
     const updated = interviews.map(i => i.id === interviewId ? { 
       ...i, 
       status: 'Cancelled' as InterviewStatus,
@@ -1769,6 +2017,16 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       cancelledAt: new Date().toISOString()
     } : i);
     persistInterviews(updated);
+    if (existingIv) {
+      logJobActivity({
+        jobId: existingIv.jobId,
+        category: 'Interviews',
+        eventType: 'interview_cancelled',
+        title: 'Interview cancelled',
+        candidateId: existingIv.candidateId,
+        summary: `Round ${existingIv.roundNumber}${reason ? ` · ${reason}` : ''}`,
+      });
+    }
   };
 
   const updateOfferStatus = (offerId: string, status: OfferStatus, metadata?: Partial<Offer>) => {
@@ -1798,6 +2056,14 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       deliveryStatus: 'Not Sent'
     };
     persistOffers([newOffer, ...offers]);
+    logJobActivity({
+      jobId: newOffer.jobId,
+      category: 'Offers & Joining',
+      eventType: 'offer_created',
+      title: 'Offer draft created',
+      candidateId: newOffer.candidateId,
+      summary: `${newOffer.offeredRole}${newOffer.annualCTC ? ` · ${newOffer.annualCTC}` : ''}`,
+    });
     return newOffer.id;
   };
 
@@ -1819,6 +2085,14 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     );
 
     persistOffers([newOffer, ...updatedOffers]);
+    logJobActivity({
+      jobId: newOffer.jobId,
+      category: 'Offers & Joining',
+      eventType: 'offer_revised',
+      title: `Offer revised (v${newVersion})`,
+      candidateId: newOffer.candidateId,
+      summary: `${newOffer.offeredRole}${newOffer.annualCTC ? ` · ${newOffer.annualCTC}` : ''}`,
+    });
     return newOffer.id;
   };
 
@@ -1882,6 +2156,14 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     
     persistOffers(updated);
     updateApplicationStage(offer.applicationId, 'Offered', '');
+    logJobActivity({
+      jobId: offer.jobId,
+      category: 'Offers & Joining',
+      eventType: 'offer_issued',
+      title: 'Offer issued',
+      candidateId: offer.candidateId,
+      summary: `${offer.offeredRole}${offer.version ? ` · v${offer.version}` : ''}`,
+    });
   };
 
   const recordOfferResponse = (offerId: string, response: 'Accepted' | 'Declined' | 'Negotiation Requested' | 'Expired' | 'Withdrawn' | 'Continue Negotiation', reason?: string) => {
@@ -1902,6 +2184,14 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     
     const offer = offers.find(o => o.id === offerId);
     if (offer) {
+      logJobActivity({
+        jobId: offer.jobId,
+        category: 'Offers & Joining',
+        eventType: 'offer_response',
+        title: `Offer ${response.toLowerCase()}`,
+        candidateId: offer.candidateId,
+        summary: reason || offer.offeredRole,
+      });
       if (response === 'Accepted') {
         updateApplicationStage(offer.applicationId, 'Joining Pending', 'Offer Accepted');
       } else if (response === 'Expired' || response === 'Withdrawn') {
@@ -2037,6 +2327,14 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
 
     persistMatchRuns([newRun, ...matchRuns.filter(r => r.jobId !== jobId)]);
+    logJobActivity({
+      jobId,
+      category: 'Job & System',
+      eventType: 'skills_comparison_refreshed',
+      title: 'Skills comparison refreshed',
+      summary: `${matches.length} candidate profiles evaluated`,
+      isSystem: true,
+    });
   };
 
   const dismissMatch = (jobId: string, candidateId: string) => {
@@ -2115,6 +2413,15 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return [newApp, ...prev];
     });
 
+    logJobActivity({
+      jobId,
+      category: 'Pipeline',
+      eventType: 'candidate_associated',
+      title: 'Candidate added to job',
+      candidateId,
+      summary: `Added to Sourced · via ${canonicalSource}`,
+    });
+
     return { success: true, applicationId: targetAppId };
   };
 
@@ -2137,6 +2444,8 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         matchRuns,
         informationRequests,
         clientReviewBatches,
+        jobActivities,
+        logJobActivity,
         quickViewProjectId,
         setQuickViewProjectId,
         quickViewClientId,
